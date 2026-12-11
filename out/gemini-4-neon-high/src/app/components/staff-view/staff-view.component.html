@@ -1,0 +1,1002 @@
+<div class="stack-md">
+  <!-- Staff Sub-Navigation Tabs -->
+  <nav class="staff-tabs" aria-label="運営メニュー">
+    <button
+      type="button"
+      class="tab-btn"
+      [class.active]="activeTab() === 'tracks'"
+      (click)="activeTab.set('tracks')"
+    >
+      1. 募集・枠・待ち列
+    </button>
+    <button
+      type="button"
+      class="tab-btn"
+      [class.active]="activeTab() === 'lottery'"
+      (click)="activeTab.set('lottery')"
+    >
+      2. 抽選・招待
+      @if (viewState().tracks.onsite_general.mode === 'lottery') {
+        <span class="badge badge-purple">抽選</span>
+      }
+    </button>
+    <button
+      type="button"
+      class="tab-btn"
+      [class.active]="activeTab() === 'changes'"
+      (click)="activeTab.set('changes')"
+    >
+      3. 開催変更・お知らせ
+    </button>
+    <button
+      type="button"
+      class="tab-btn"
+      [class.active]="activeTab() === 'checkin'"
+      (click)="activeTab.set('checkin')"
+    >
+      4. 当日受付・欠席開放
+      @if (caps().canCheckin) {
+        <span class="badge badge-success">受付中</span>
+      }
+    </button>
+    <button
+      type="button"
+      class="tab-btn"
+      [class.active]="activeTab() === 'audit'"
+      (click)="activeTab.set('audit')"
+    >
+      5. 操作履歴（{{ viewState().auditLog.length }}）
+    </button>
+  </nav>
+
+  <!-- TAB 1: TRACKS, CAPACITY, WAITLISTS -->
+  @if (activeTab() === 'tracks') {
+    <section class="card stack-sm">
+      <div class="card-header">
+        <div class="row">
+          <h2 class="card-title">枠ごとの定員・残席・超過数管理</h2>
+          @if (store.showCodeRefs()) {
+            <span class="code-ref">domain/capacity.ts#getTrackMetrics</span>
+            <span class="code-ref">domain/registration.ts#updateTrackCapacity</span>
+          }
+        </div>
+        <span class="small muted">減員超過時も既存の確定・有効取り置きは維持し、空席ができるまで新規確定・繰り上げを停止</span>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>枠名</th>
+              <th>方式 / 状態</th>
+              <th>定員</th>
+              <th>確定</th>
+              <th>取り置き</th>
+              <th>残席 / 超過</th>
+              <th>待ち / 抽選応募</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (trackId of allTrackIds; track trackId) {
+              @let cfg = viewState().tracks[trackId];
+              @let m = metricsMap()[trackId];
+              <tr>
+                <td>
+                  <strong>{{ cfg.label }}</strong>
+                  @if (cfg.cancelled) {
+                    <span class="badge badge-danger" style="margin-left: 6px;">中止</span>
+                  }
+                </td>
+                <td>
+                  @if (trackId === 'onsite_general') {
+                    <span class="badge" [ngClass]="cfg.mode === 'lottery' ? 'badge-purple' : 'badge-info'">
+                      {{ cfg.mode === 'lottery' ? '抽選' : '先着' }}
+                    </span>
+                    @if (cfg.mode === 'lottery') {
+                      <span class="small muted" style="margin-left: 4px;">
+                        ({{ viewState().lottery.status === 'published' ? '公開済' : '未公開' }})
+                      </span>
+                    }
+                  } @else if (trackId === 'onsite_staff') {
+                    <span class="badge badge-neutral">確保枠（招待）</span>
+                  } @else {
+                    <span class="badge badge-info">先着</span>
+                  }
+                </td>
+                <td>
+                  <div class="row">
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      [disabled]="cfg.capacity <= 0"
+                      (click)="onAdjustCapacity(trackId, -1)"
+                    >
+                      −1
+                    </button>
+                    <strong class="mono">{{ cfg.capacity }}</strong>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      (click)="onAdjustCapacity(trackId, 1)"
+                    >
+                      +1
+                    </button>
+                  </div>
+                </td>
+                <td class="mono">{{ m.confirmedCount }}</td>
+                <td class="mono">{{ m.heldOfferCount }}</td>
+                <td>
+                  @if (m.overageCount > 0) {
+                    <span class="badge badge-danger">超過 +{{ m.overageCount }}</span>
+                  } @else {
+                    <span class="mono">残 {{ m.availableSeats }}</span>
+                  }
+                </td>
+                <td class="mono">
+                  待ち {{ m.waitlistCount }}
+                  @if (m.lotteryAppliedCount > 0) {
+                    / 応募 {{ m.lotteryAppliedCount }}
+                  }
+                </td>
+                <td>
+                  @if (trackId === 'onsite_general') {
+                    <div class="row">
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        [disabled]="!caps().canChangeMode || cfg.mode === 'fcfs'"
+                        (click)="onChangeMode('fcfs')"
+                      >
+                        先着へ
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        [disabled]="!caps().canChangeMode || cfg.mode === 'lottery'"
+                        (click)="onChangeMode('lottery')"
+                      >
+                        抽選へ
+                      </button>
+                    </div>
+                  }
+                  @if (trackId === 'onsite_staff') {
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-primary"
+                      [disabled]="m.availableSeats <= 0 || viewState().eventFormat === 'online_only'"
+                      (click)="onTransferStaffQuota()"
+                    >
+                      未使用1席を一般枠へ移管
+                    </button>
+                  }
+                  @if ((trackId === 'handson_x' || trackId === 'handson_y') && !cfg.cancelled) {
+                    <div class="row">
+                      <input
+                        class="input reason-mini"
+                        [ngModel]="handsonCancelReason()[trackId]"
+                        (ngModelChange)="setHandsonReason(trackId, $event)"
+                        placeholder="中止理由"
+                      />
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-danger"
+                        (click)="onCancelHandson(trackId)"
+                      >
+                        中止
+                      </button>
+                    </div>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      @if (!caps().canChangeMode) {
+        <p class="small muted">
+          ※ 現地一般枠の先着/抽選切替は募集開始時刻（{{ formatTime(viewState().schedule.registrationOpenAt) }}）前のみ可能です。上部「募集開始前（17:20）」ボタンで試せます。
+        </p>
+      }
+    </section>
+
+    <!-- Active Pending Offers & Waitlists -->
+    <div class="two-col">
+      <section class="card stack-sm">
+        <div class="card-header">
+          <h3 class="card-title">回答待ちの取り置き・招待（{{ pendingOffers().length }}件）</h3>
+          @if (store.showCodeRefs()) {
+            <span class="code-ref">domain/promotion.ts#promoteWaitlist</span>
+          }
+        </div>
+        @if (pendingOffers().length === 0) {
+          <p class="small muted">現在、回答待ちの案内はありません。</p>
+        } @else {
+          <div class="stack-sm">
+            @for (offer of pendingOffers(); track offer.id) {
+              <div class="mini-row">
+                <span class="mono badge badge-warn">{{ offer.id }}</span>
+                <strong>{{ participantLabel(offer.participantId) }}</strong>
+                <span class="small">{{ trackLabel(offer.trackId) }}</span>
+                <span class="small mono muted">期限 {{ formatTime(offer.expiresAt) }} 未満</span>
+              </div>
+            }
+          </div>
+        }
+      </section>
+
+      <section class="card stack-sm">
+        <div class="card-header">
+          <h3 class="card-title">現在のキャンセル待ち順</h3>
+        </div>
+        <div class="stack-sm">
+          @for (group of allWaitlistRows(); track group.trackId) {
+            <div class="waitlist-group">
+              <div class="small"><strong>{{ group.label }}</strong>（{{ group.entries.length }}名）</div>
+              @if (group.entries.length === 0) {
+                <span class="small muted">待ちなし</span>
+              } @else {
+                <div class="row">
+                  @for (reg of group.entries; track reg.id; let i = $index) {
+                    <span class="badge badge-info">
+                      {{ i + 1 }}位: {{ participantLabel(reg.participantId) }}
+                      @if (reg.lotteryRank) {
+                        (抽選{{ reg.lotteryRank }}位)
+                      }
+                    </span>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
+      </section>
+    </div>
+  }
+
+  <!-- TAB 2: LOTTERY & INVITATIONS -->
+  @if (activeTab() === 'lottery') {
+    <div class="stack-md">
+      <section class="card stack-sm">
+        <div class="card-header">
+          <div class="row">
+            <h2 class="card-title">現地一般枠 抽選プレビュー・公開</h2>
+            @if (store.showCodeRefs()) {
+              <span class="code-ref">domain/lottery.ts#previewLottery / publishLottery</span>
+            }
+          </div>
+          <span class="badge" [ngClass]="viewState().tracks.onsite_general.mode === 'lottery' ? 'badge-purple' : 'badge-neutral'">
+            状態: {{ viewState().tracks.onsite_general.mode !== 'lottery' ? '先着モード中' : viewState().lottery.status === 'published' ? '抽選公開済み' : '抽選受付中（未公開）' }}
+          </span>
+        </div>
+
+        @if (viewState().tracks.onsite_general.mode !== 'lottery') {
+          <div class="alert alert-info">
+            現在、現地一般枠は「先着」方式です。抽選を試すには上部の<strong>「抽選プレビュー用（18:00）」</strong>ボタンまたは「募集開始前（17:20）」で抽選方式へ切り替えてください。
+          </div>
+        } @else {
+          <div class="row">
+            <label class="small">
+              <strong>シード:</strong>
+            </label>
+            <input
+              class="input seed-input"
+              [ngModel]="lotterySeedInput()"
+              (ngModelChange)="lotterySeedInput.set($event)"
+              [disabled]="viewState().lottery.status === 'published'"
+              placeholder="例: angular-2026"
+            />
+            <button
+              type="button"
+              class="btn btn-primary"
+              [disabled]="viewState().lottery.status === 'published'"
+              (click)="onGenerateLotteryPreview()"
+            >
+              抽選プレビュー生成（決定論的）
+            </button>
+            <button
+              type="button"
+              class="btn btn-success"
+              (click)="onPublishLottery()"
+            >
+              {{ viewState().lottery.status === 'published' ? '再公開テスト（二重通知されない）' : 'このプレビューで公開する' }}
+            </button>
+          </div>
+
+          <div class="small muted">
+            現在の応募者（{{ lotteryApplicants().length }}名）:
+            @for (a of lotteryApplicants(); track a.id) {
+              <span class="badge badge-neutral" style="margin-right: 4px;">{{ participantLabel(a.participantId) }}</span>
+            }
+            @if (lotteryApplicants().length === 0) {
+              <span>（応募中なし）</span>
+            }
+            / 現地一般定員: <strong class="mono">{{ viewState().tracks.onsite_general.capacity }}</strong>
+          </div>
+
+          @if (effectiveLotteryPreview(); as prev) {
+            @if (!lotteryValidity().valid && viewState().lottery.status !== 'published') {
+              <div class="alert alert-warn">
+                <strong>プレビューが古くなっています（このまま公開すると拒否されます）:</strong>
+                @for (r of lotteryValidity().reasons; track r) {
+                  <span>・{{ r }}</span>
+                }
+              </div>
+            }
+
+            <div class="small mono muted">プレビュー署名: {{ prev.signature }}</div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>抽選順位</th>
+                    <th>参加者</th>
+                    <th>判定</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (e of prev.entries; track e.registrationId) {
+                    <tr>
+                      <td class="mono">{{ e.rank }}位</td>
+                      <td>{{ participantLabel(e.participantId) }}</td>
+                      <td>
+                        @if (e.outcome === 'winner') {
+                          <span class="badge badge-success">当選（確定）</span>
+                        } @else {
+                          <span class="badge badge-info">落選 → キャンセル待ち順位 {{ e.rank - prev.capacity }}位</span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        }
+      </section>
+
+      <!-- Staff / Speaker Invitations -->
+      <section class="card stack-sm">
+        <div class="card-header">
+          <div class="row">
+            <h2 class="card-title">登壇者・スタッフ確保枠 招待と一般枠移管</h2>
+            @if (store.showCodeRefs()) {
+              <span class="code-ref">domain/invitation.ts</span>
+            }
+          </div>
+          <span class="small mono">
+            確保枠 定員 {{ metricsMap().onsite_staff.capacity }} /
+            確定 {{ metricsMap().onsite_staff.confirmedCount }} /
+            招待中 {{ metricsMap().onsite_staff.heldOfferCount }} /
+            未使用 {{ metricsMap().onsite_staff.availableSeats }}
+          </span>
+        </div>
+
+        <div class="row">
+          <select
+            class="select select-inline"
+            [ngModel]="inviteParticipantId()"
+            (ngModelChange)="inviteParticipantId.set($event)"
+          >
+            @for (p of viewState().participants; track p.id) {
+              <option [value]="p.id">
+                参加者{{ p.code }} {{ p.displayName }}
+                {{ unregisteredParticipants().includes(p) ? '（未申込）' : '（申込あり）' }}
+              </option>
+            }
+          </select>
+          <label class="small">有効期限（分）:</label>
+          <input
+            type="number"
+            min="1"
+            max="120"
+            class="input num-inline"
+            [ngModel]="inviteDurationMin()"
+            (ngModelChange)="inviteDurationMin.set($event)"
+          />
+          <button
+            type="button"
+            class="btn btn-primary"
+            (click)="onSendInvitation()"
+          >
+            期限付き招待を送信
+          </button>
+          <button
+            type="button"
+            class="btn"
+            [disabled]="metricsMap().onsite_staff.availableSeats <= 0"
+            (click)="onTransferStaffQuota()"
+          >
+            未使用1席を一般枠へ移管
+          </button>
+        </div>
+
+        @if (staffInvitations().length > 0) {
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>招待ID</th>
+                  <th>対象者</th>
+                  <th>期限</th>
+                  <th>状態</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (inv of staffInvitations(); track inv.id) {
+                  <tr>
+                    <td class="mono">{{ inv.id }}</td>
+                    <td>{{ participantLabel(inv.participantId) }}</td>
+                    <td class="mono">{{ formatTime(inv.expiresAt) }} 未満</td>
+                    <td><span class="badge badge-neutral">{{ inv.status }}</span></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </section>
+    </div>
+  }
+
+  <!-- TAB 3: EVENT CHANGES & VENUE ANNOUNCEMENT -->
+  @if (activeTab() === 'changes') {
+    <div class="stack-md">
+      <!-- Venue Change Announcement -->
+      <section class="card stack-sm">
+        <div class="card-header">
+          <div class="row">
+            <h2 class="card-title">会場変更のお知らせ（下書き・プレビュー・公開）</h2>
+            @if (store.showCodeRefs()) {
+              <span class="code-ref">domain/event-change.ts#publishVenueAnnouncement</span>
+            }
+          </div>
+          <span class="small muted">同一内容の再公開で通知は重複しません</span>
+        </div>
+
+        <div class="form-grid">
+          <label class="stack-sm small">
+            <strong>変更後の会場名</strong>
+            <input
+              class="input"
+              [ngModel]="venueNameInput()"
+              (ngModelChange)="venueNameInput.set($event)"
+            />
+          </label>
+          <label class="stack-sm small">
+            <strong>変更後の住所</strong>
+            <input
+              class="input"
+              [ngModel]="venueAddressInput()"
+              (ngModelChange)="venueAddressInput.set($event)"
+            />
+          </label>
+        </div>
+        <label class="stack-sm small">
+          <strong>参加者へのお知らせ本文</strong>
+          <textarea
+            class="textarea"
+            [ngModel]="venueMessageInput()"
+            (ngModelChange)="venueMessageInput.set($event)"
+          ></textarea>
+        </label>
+
+        <div class="row">
+          <button type="button" class="btn" (click)="onSaveVenueDraft()">
+            下書きを保存してプレビュー更新
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary"
+            (click)="onPublishVenueAnnouncement()"
+          >
+            {{ venuePreview().alreadyPublished ? '公開済み（再公開しても重複通知なし）' : 'お知らせを公開・通知送信' }}
+          </button>
+        </div>
+
+        <div class="preview-box stack-sm">
+          <div class="row-between">
+            <strong class="small">参加者画面での表示プレビュー</strong>
+            @if (venuePreview().alreadyPublished) {
+              <span class="badge badge-success">公開済み</span>
+            } @else {
+              <span class="badge badge-warn">未公開の下書き</span>
+            }
+          </div>
+          <div class="alert alert-info">
+            <strong>【会場変更のお知らせ】{{ venuePreview().venueName }}</strong>
+            <span>{{ venuePreview().message }}</span>
+            <span class="small muted">住所: {{ venuePreview().venueAddress }}</span>
+          </div>
+          <div class="small">
+            <strong>通知対象（{{ venuePreview().targetParticipantIds.length }}名）:</strong>
+            @for (pid of venuePreview().targetParticipantIds; track pid) {
+              <span class="badge badge-neutral" style="margin-left: 4px;">{{ participantLabel(pid) }}</span>
+            }
+            @if (venuePreview().targetParticipantIds.length === 0) {
+              <span class="muted"> なし</span>
+            }
+          </div>
+        </div>
+      </section>
+
+      <!-- Switch to Online-Only -->
+      <section class="card stack-sm">
+        <div class="card-header">
+          <div class="row">
+            <h2 class="card-title">現地開催取りやめ → オンラインのみへ切替</h2>
+            @if (store.showCodeRefs()) {
+              <span class="code-ref">domain/event-change.ts#confirmSwitchToOnlineOnly</span>
+            }
+          </div>
+          @if (!caps().canSwitchToOnlineOnly) {
+            <span class="badge badge-danger">
+              {{ viewState().eventFormat === 'online_only' ? '切替済み' : '受付開始後は変更不可' }}
+            </span>
+          }
+        </div>
+
+        <p class="small muted">
+          受付開始（{{ formatTime(viewState().schedule.checkinOpenAt) }}）前のみ実行可能。プレビュー後に影響対象者が入れ替わった場合（人数が同じでも）は再確認が必要です。既存のオンライン枠と待ち順は維持し、自動振替は行いません。
+        </p>
+
+        <div class="row">
+          <button
+            type="button"
+            class="btn btn-warn"
+            [disabled]="!caps().canSwitchToOnlineOnly"
+            (click)="onPreviewOnlineOnly()"
+          >
+            影響範囲をプレビューする
+          </button>
+        </div>
+
+        @if (onlineOnlyDiffWarning(); as diff) {
+          <div class="alert alert-danger">
+            <strong>プレビュー後に対象者が変化したため確定を停止しました（最新対象を再確認してください）:</strong>
+            @for (cat of diff.changedCategories; track cat) {
+              <span>・{{ cat }}</span>
+            }
+          </div>
+        }
+
+        @if (localOnlineOnlyPreview(); as impact) {
+          <div class="preview-box stack-sm">
+            <div class="row-between">
+              <strong>影響プレビュー（取得時 state v{{ impact.generatedAtVersion }} / {{ formatTime(impact.generatedAt) }}）</strong>
+              <span class="mono small muted">{{ impact.notifyTargetIds.length }}名に通知</span>
+            </div>
+            <ul class="impact-list small">
+              <li>
+                <strong>現地確定（{{ impact.onsiteConfirmedIds.length }}名）:</strong>
+                {{ formatIdList(impact.onsiteConfirmedIds) }}
+              </li>
+              <li>
+                <strong>現地待ち（{{ impact.onsiteWaitlistedIds.length }}名）:</strong>
+                {{ formatIdList(impact.onsiteWaitlistedIds) }}
+              </li>
+              <li>
+                <strong>現地回答待ち（{{ impact.onsiteOfferedIds.length }}名）:</strong>
+                {{ formatIdList(impact.onsiteOfferedIds) }}
+              </li>
+              <li>
+                <strong>登壇者・スタッフ招待（{{ impact.staffInvitedIds.length }}名）:</strong>
+                {{ formatIdList(impact.staffInvitedIds) }}
+              </li>
+              <li>
+                <strong>ハンズオン影響（{{ impact.handsonAffectedIds.length }}名）:</strong>
+                {{ formatIdList(impact.handsonAffectedIds) }}
+              </li>
+              <li>
+                <strong>通知対象（{{ impact.notifyTargetIds.length }}名）:</strong>
+                {{ formatIdList(impact.notifyTargetIds) }}
+              </li>
+            </ul>
+
+            <div class="row">
+              <input
+                class="input"
+                style="max-width: 340px;"
+                [ngModel]="onlineOnlyReason()"
+                (ngModelChange)="onlineOnlyReason.set($event)"
+                placeholder="変更理由（必須）"
+              />
+              <button
+                type="button"
+                class="btn btn-danger"
+                [disabled]="!caps().canSwitchToOnlineOnly"
+                (click)="onConfirmOnlineOnly()"
+              >
+                オンラインのみ開催へ確定する
+              </button>
+            </div>
+          </div>
+        }
+      </section>
+    </div>
+  }
+
+  <!-- TAB 4: CHECK-IN, BULK CHECK-IN, CSV, NO-SHOW & WALK-IN -->
+  @if (activeTab() === 'checkin') {
+    <div class="stack-md">
+      <!-- Single Search & Check-in + CSV -->
+      <section class="card stack-sm">
+        <div class="card-header">
+          <div class="row">
+            <h2 class="card-title">当日受付名簿・個別チェックイン・CSV出力</h2>
+            @if (store.showCodeRefs()) {
+              <span class="code-ref">domain/checkin.ts#checkinByCode / exportOnsiteConfirmedCsv</span>
+            }
+          </div>
+          <button type="button" class="btn btn-sm" (click)="onExportCsv()">
+            現地確定者全員をCSV出力（検索条件に依存しない）
+          </button>
+        </div>
+
+        @if (!caps().canCheckin) {
+          <div class="alert alert-warn">
+            受付開始時刻（{{ formatTime(viewState().schedule.checkinOpenAt) }}）前です。上部の時刻ボタンまたは「受付開始後（19:10）」プリセットで受付を開始できます。
+          </div>
+        }
+
+        <div class="row">
+          <input
+            class="input"
+            style="max-width: 260px;"
+            [ngModel]="searchQuery()"
+            (ngModelChange)="searchQuery.set($event)"
+            placeholder="名前または申込番号で検索（例: 佐藤 健太）"
+          />
+          <button type="button" class="btn btn-sm" (click)="searchQuery.set('佐藤 健太')">
+            同姓同名「佐藤 健太」を検索
+          </button>
+          <button type="button" class="btn btn-sm btn-ghost" (click)="searchQuery.set('')">
+            クリア
+          </button>
+
+          <div class="row" style="margin-left: auto;">
+            <input
+              class="input"
+              style="width: 170px;"
+              [ngModel]="directCheckinCode()"
+              (ngModelChange)="directCheckinCode.set($event)"
+              placeholder="申込番号で直接受付 (例: ONL-E05)"
+            />
+            <button type="button" class="btn btn-sm btn-primary" (click)="onDirectCheckin()">
+              番号で受付実行
+            </button>
+          </div>
+        </div>
+
+        @if (searchResult().ambiguousNames.length > 0) {
+          <div class="alert alert-warn">
+            <strong>同姓同名（{{ searchResult().ambiguousNames.join('・') }}）が複数名見つかりました。</strong>
+            <span>名前だけでは1人に特定できないため、必ず下の表で「申込番号」を確認してチェックインしてください。</span>
+          </div>
+        }
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>申込番号</th>
+                <th>氏名</th>
+                <th>枠</th>
+                <th>受付状態</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of searchResult().items; track item.registration.id) {
+                <tr>
+                  <td class="mono"><strong>{{ item.registration.code }}</strong></td>
+                  <td>
+                    参加者{{ item.participantCode }} {{ item.participantName }}
+                    @if (searchResult().ambiguousNames.includes(item.participantName)) {
+                      <span class="badge badge-warn">同姓同名</span>
+                    }
+                  </td>
+                  <td>
+                    {{ item.registration.source === 'walkin' ? '当日受付枠（現地一般）' : item.trackLabel }}
+                  </td>
+                  <td>
+                    @if (item.registration.checkinStatus === 'checked_in') {
+                      <span class="badge badge-success">
+                        受付済み（{{ formatTime(item.registration.checkedInAt ?? 0) }}）
+                      </span>
+                    } @else {
+                      <span class="badge badge-neutral">未受付</span>
+                    }
+                  </td>
+                  <td>
+                    <div class="row">
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-success"
+                        (click)="onCheckinCode(item.registration.code)"
+                      >
+                        {{ item.registration.checkinStatus === 'checked_in' ? '再受付（二重確認）' : '受付する' }}
+                      </button>
+
+                      @if (item.registration.checkinStatus === 'checked_in') {
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          (click)="openUndoCheckin(item.registration.id)"
+                        >
+                          受付取消
+                        </button>
+                      } @else if (item.registration.trackId === 'onsite_general') {
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-warn"
+                          [disabled]="!caps().canReleaseNoShowAndWalkin"
+                          (click)="onOpenNoShowConfirm(item.registration.id)"
+                        >
+                          欠席扱いにする
+                        </button>
+                      } @else {
+                        <span class="small muted">スタッフ枠（欠席対象外）</span>
+                      }
+                    </div>
+
+                    @if (undoTargetRegId() === item.registration.id) {
+                      <div class="row" style="margin-top: 6px;">
+                        <input
+                          class="input reason-mini"
+                          [ngModel]="undoReason()"
+                          (ngModelChange)="undoReason.set($event)"
+                          placeholder="取消理由（必須）"
+                        />
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-danger"
+                          (click)="confirmUndoCheckin(item.registration.id)"
+                        >
+                          取消確定
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-ghost"
+                          (click)="undoTargetRegId.set(null)"
+                        >
+                          閉じる
+                        </button>
+                      </div>
+                    }
+                  </td>
+                </tr>
+              }
+              @if (searchResult().items.length === 0) {
+                <tr>
+                  <td colspan="5" class="muted">該当する現地確定者がいません。</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (csvPreview(); as csv) {
+          <div class="preview-box stack-sm">
+            <div class="row-between">
+              <strong class="small">CSV出力内容（現地確定者全員・検索条件非依存）</strong>
+              <button type="button" class="btn btn-sm btn-ghost" (click)="csvPreview.set(null)">
+                閉じる
+              </button>
+            </div>
+            <pre class="csv-pre mono small">{{ csv }}</pre>
+          </div>
+        }
+      </section>
+
+      <!-- No-Show Confirmation + Walk-in Pool -->
+      <section class="card stack-sm">
+        <div class="card-header">
+          <div class="row">
+            <h2 class="card-title">欠席枠の開放と当日受付枠（{{ formatTime(viewState().schedule.walkinOpenAt) }}〜）</h2>
+            @if (store.showCodeRefs()) {
+              <span class="code-ref">domain/checkin.ts#markNoShow / assignWalkinParticipant</span>
+            }
+          </div>
+          <span class="badge" [ngClass]="effectiveWalkinSeats() > 0 ? 'badge-success' : 'badge-neutral'">
+            現在の当日受付可能枠: {{ effectiveWalkinSeats() }}席（募集時の待ち列は再開しない）
+          </span>
+        </div>
+
+        @if (localNoShowSnapshot(); as snap) {
+          <div class="alert alert-warn stack-sm">
+            <strong>
+              欠席扱いの確認: {{ snap.participantName }}（<span class="mono">{{ snap.registrationCode }}</span>）
+            </strong>
+            <span class="small">
+              確認開始時 state v{{ snap.capturedVersion }}（未受付）。確定前に別スタッフが受付した場合は自動で競合拒否されます。
+            </span>
+            <div class="row">
+              <input
+                class="input"
+                style="max-width: 320px;"
+                [ngModel]="noShowReason()"
+                (ngModelChange)="noShowReason.set($event)"
+                placeholder="欠席扱いの理由（必須）"
+              />
+              <button type="button" class="btn btn-danger" (click)="onConfirmNoShow()">
+                欠席扱いを確定する
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost"
+                (click)="localNoShowSnapshot.set(null)"
+              >
+                キャンセル
+              </button>
+            </div>
+          </div>
+        }
+
+        <div class="row">
+          <label class="small"><strong>当日受付枠へ未申込者を確定・受付:</strong></label>
+          <select
+            class="select select-inline"
+            [ngModel]="walkinParticipantId()"
+            (ngModelChange)="walkinParticipantId.set($event)"
+          >
+            @for (p of walkinEligibleParticipants(); track p.id) {
+              <option [value]="p.id">参加者{{ p.code }} {{ p.displayName }}（未申込）</option>
+            }
+            @if (walkinEligibleParticipants().length === 0) {
+              <option value="">対象となる未申込者なし</option>
+            }
+          </select>
+          <button
+            type="button"
+            class="btn btn-primary"
+            [disabled]="!caps().canReleaseNoShowAndWalkin || effectiveWalkinSeats() <= 0 || walkinEligibleParticipants().length === 0"
+            (click)="onAssignWalkin()"
+          >
+            当日受付枠で確定・チェックイン
+          </button>
+        </div>
+
+        @if (noshowRegistrations().length > 0) {
+          <div class="stack-sm" style="margin-top: 6px;">
+            <strong class="small">欠席扱い済みの参加者（遅刻到着時の定員超過防止テスト）</strong>
+            @for (ns of noshowRegistrations(); track ns.id) {
+              <div class="mini-row">
+                <span class="mono badge badge-danger">{{ ns.code }}</span>
+                <strong>{{ participantLabel(ns.participantId) }}</strong>
+                <span class="small muted">理由: {{ ns.noshowReason }}</span>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  (click)="onReviveNoShow(ns.id)"
+                >
+                  遅刻到着：復活を試みる
+                </button>
+              </div>
+            }
+          </div>
+        }
+      </section>
+
+      <!-- Bulk Check-in -->
+      <section class="card stack-sm">
+        <div class="card-header">
+          <div class="row">
+            <h2 class="card-title">一括受付（複数行貼り付け・最新状態再判定）</h2>
+            @if (store.showCodeRefs()) {
+              <span class="code-ref">domain/checkin.ts#previewBulkCheckin / executeBulkCheckin</span>
+            }
+          </div>
+          <button type="button" class="btn btn-sm" (click)="fillSampleBulkInput()">
+            5分類サンプルを挿入
+          </button>
+        </div>
+
+        <textarea
+          class="textarea mono"
+          [ngModel]="bulkInput()"
+          (ngModelChange)="bulkInput.set($event)"
+          placeholder="申込番号を1行ずつ貼り付け（例:&#10;ONS-A01&#10;ONS-B02&#10;ONL-E05）"
+        ></textarea>
+
+        <div class="row">
+          <button
+            type="button"
+            class="btn btn-primary"
+            [disabled]="!caps().canCheckin || bulkPreviewRows().length === 0"
+            (click)="onExecuteBulkCheckin()"
+          >
+            一括受付を実行（実行時にも最新状態で再判定）
+          </button>
+        </div>
+
+        @if (bulkPreviewRows().length > 0) {
+          <div class="stack-sm">
+            <strong class="small">リアルタイム判定プレビュー（{{ bulkPreviewRows().length }}行）</strong>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>行</th>
+                    <th>入力コード</th>
+                    <th>判定</th>
+                    <th>対象者</th>
+                    <th>詳細理由</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of bulkPreviewRows(); track row.lineNumber) {
+                    <tr>
+                      <td class="mono">{{ row.lineNumber }}</td>
+                      <td class="mono">{{ row.normalizedCode }}</td>
+                      <td>
+                        <span class="badge" [ngClass]="bulkStatusBadge(row.status)">
+                          {{ bulkStatusLabel(row.status) }}
+                        </span>
+                      </td>
+                      <td>{{ row.participantName ?? '-' }}</td>
+                      <td class="small">{{ row.reason }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+        }
+
+        @if (localBulkResult(); as result) {
+          <div class="alert alert-info stack-sm">
+            <strong>
+              直前の一括受付 実行結果: 受付成功 {{ result.checkedInCount }}件 / スキップ {{ result.skippedCount }}件
+            </strong>
+            @for (row of result.rows; track row.lineNumber) {
+              <div class="small mono">
+                #{{ row.lineNumber }} {{ row.normalizedCode }} → [{{ bulkStatusLabel(row.status) }}] {{ row.reason }}
+              </div>
+            }
+          </div>
+        }
+      </section>
+    </div>
+  }
+
+  <!-- TAB 5: AUDIT LOG -->
+  @if (activeTab() === 'audit') {
+    <section class="card stack-sm">
+      <div class="card-header">
+        <div class="row">
+          <h2 class="card-title">操作履歴・波及トレース（最新順 {{ viewState().auditLog.length }}件）</h2>
+          @if (store.showCodeRefs()) {
+            <span class="code-ref">domain/helpers.ts#pushAudit</span>
+          }
+        </div>
+        <span class="small muted">「誰が・いつ・何をしたか」と、それによる枠解放・繰り上げ・通知の連鎖を記録</span>
+      </div>
+
+      <div class="stack-sm">
+        @for (entry of viewState().auditLog; track entry.id) {
+          <article class="audit-item">
+            <div class="row-between">
+              <div class="row">
+                <span class="mono badge badge-neutral">{{ formatTime(entry.timestamp) }}</span>
+                <span class="badge badge-info">{{ entry.actorName }}</span>
+                <strong>{{ entry.summary }}</strong>
+              </div>
+              @if (store.showCodeRefs()) {
+                <span class="code-ref">{{ entry.sourceRef }}</span>
+              }
+            </div>
+            @if (entry.reason) {
+              <div class="small muted">理由: {{ entry.reason }}</div>
+            }
+            <ol class="effect-chain small">
+              @for (eff of entry.effects; track $index) {
+                <li>{{ eff }}</li>
+              }
+            </ol>
+          </article>
+        }
+      </div>
+    </section>
+  }
+</div>

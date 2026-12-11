@@ -1,0 +1,16 @@
+<div class="app-shell">
+  <app-topbar />
+
+  <main class="workspace" [class.workspace-dual]="store.dualPanelMode()">
+    @if (store.dualPanelMode()) {
+      <app-actor-panel panelLabel="パネル 1（例: スタッフ1 / 参加者C）" initialActorId="S-1" />
+      <app-actor-panel panelLabel="パネル 2（例: スタッフ2 / 参加者A）" initialActorId="S-2" />
+    } @else {
+      <app-actor-panel panelLabel="メイン操作パネル" initialActorId="P-A" />
+    }
+  </main>
+
+  <footer class="app-footer small muted">
+    <span>技術勉強会 募集〜当日受付 管理アプリ（Angular 22.3.3 / 純粋ドメインエンジン + Signal Store / localStorage自動保存・別タブ同期対応）</span>
+  </footer>
+</div>
